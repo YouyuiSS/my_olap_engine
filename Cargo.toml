@@ -1,0 +1,18 @@
+[package]
+name = "my_olap_engine"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "my_olap_engine"
+path = "src/lib.rs"
+
+[[bin]]
+name = "my_olap_engine"
+path = "src/main.rs"
+
+[dependencies]
+lazy_static = "1.5.0"
+pest = "2.8.4"
+pest_derive = "2.8.4"
+thiserror = "2.0.17"
