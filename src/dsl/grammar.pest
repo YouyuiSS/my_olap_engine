@@ -1,0 +1,211 @@
+// src/dsl/grammar.pest
+
+// ==========================================
+// 1. 基础规则 (Whitespace & Comments)
+// ==========================================
+WHITESPACE = _{ " " | "\t" | "\r" | "\n" }
+COMMENT    = _{ ("#" ~ (!NEWLINE ~ ANY)*) | ("/*" ~ (!"*/" ~ ANY)* ~ "*/") }
+NEWLINE    = _{ "\r\n" | "\n" }
+
+// ==========================================
+// 2. 程序入口
+// ==========================================
+// 一个脚本由一系列语句组成
+script = { SOI ~ statement* ~ EOI }
+
+statement = {
+    function_decl_stmt
+  | variable_decl_stmt
+  | assignment_stmt
+  | if_stmt
+  | while_stmt
+  | cell_view_stmt
+  | break_stmt
+  | continue_stmt
+  | return_stmt
+  | import_stmt
+  | expr_stmt
+}
+
+// 语句结束符 (分号)
+SEMI = _{ ";" }
+
+// ==========================================
+// 3. 关键字 (大小写不敏感)
+// ==========================================
+K_IF       = _{ ^"If" }
+K_ELSEIF   = _{ ^"ElseIf" }
+K_ELSE     = _{ ^"Else" }
+K_END      = _{ ^"End" }
+K_WHILE    = _{ ^"While" }
+K_BREAK    = _{ ^"Break" }
+K_CONTINUE = _{ ^"Continue" }
+K_RETURN   = _{ ^"Return" }
+K_FUNCTION = _{ ^"Function" }
+K_CELLVIEW = _{ ^"CellView" }
+K_IMPORT   = _{ ^"Import" }
+K_AS       = _{ ^"as" }
+
+// 类型关键字
+TYPE = { ^"String" | ^"Number" | ^"Void" | ^"Var" }
+
+// ==========================================
+// 4. 语句定义
+// ==========================================
+
+// Break/Continue
+break_stmt    = { K_BREAK ~ SEMI }
+continue_stmt = { K_CONTINUE ~ SEMI }
+
+// Return: Return expression?;
+return_stmt   = { K_RETURN ~ expression? ~ SEMI }
+
+// Import: Import "lib" as alias;
+import_stmt   = { K_IMPORT ~ string_literal ~ K_AS ~ identifier ~ SEMI }
+
+// Variable Declaration: String s = "hello";
+// 支持连续赋值: Number a = 1 + 2;
+variable_decl_stmt = { TYPE ~ identifier ~ ( "=" ~ expression )? ~ SEMI }
+
+// Assignment: a = 1; or CurCell.nvalue = 10;
+assignment_stmt = { (path_identifier | identifier) ~ "=" ~ expression ~ SEMI }
+
+// Expression Statement: just an expression followed by semi (e.g. function call)
+expr_stmt = { expression ~ SEMI }
+
+// If Statement
+// If(cond); ... ElseIf(cond); ... Else; ... End;
+if_stmt = {
+    ^"If" ~ "(" ~ expression ~ ")" ~ ";" ~ statement* ~
+    (^"ElseIf" ~ "(" ~ expression ~ ")" ~ ";" ~ statement*)* ~
+    (^"Else" ~ ";" ~ statement*)? ~
+    ^"End" ~ ";"
+}
+
+// While Statement
+// While(cond); ... End;
+while_stmt = {
+    ^"While" ~ "(" ~ expression ~ ")" ~ ";" ~ statement* ~ ^"End" ~ ";"
+}
+
+// CellView Statement (特殊的循环结构)
+// CellView(view, 1, 2, 1); ... End;
+cell_view_stmt = {
+    K_CELLVIEW ~ "(" ~ argument_list ~ ")" ~ SEMI ~
+    statement* ~
+    K_END ~ SEMI
+}
+
+// Function Declaration
+// Number Function add(Number a, Number b); ... End;
+function_decl_stmt = {
+    TYPE ~ K_FUNCTION ~ identifier ~ "(" ~ parameter_list? ~ ")" ~ SEMI ~
+    statement* ~
+    K_END ~ SEMI
+}
+
+parameter_list = { parameter ~ ("," ~ parameter)* }
+parameter      = { TYPE ~ identifier }
+
+// ==========================================
+// 5. 表达式 (Expression) - 处理优先级
+// ==========================================
+// Pest 推荐使用 Pratt Parser 在 Rust 代码中处理优先级，
+// 但在语法文件中，我们需要定义基本的原子项和运算符结构。
+// 这里使用层级结构来模拟优先级 (从低到高)。
+
+expression = { logic_or }
+
+logic_or  = { logic_and ~ (op_or ~ logic_and)* }
+logic_and = { compare ~ (op_and ~ compare)* }
+compare   = { term ~ (op_compare ~ term)* }
+term      = { factor ~ (op_add_sub ~ factor)* }
+factor    = { power ~ (op_mul_div ~ power)* }
+power     = { unary ~ (op_power ~ unary)* } // 这是一个稍微简化的写法
+
+unary = {
+    (op_not | op_minus) ~ atom
+  | atom
+}
+
+// 原子项
+atom = {
+    "(" ~ expression ~ ")"        // 括号表达式
+  | function_call                 // 函数调用 (必须在 identifier 之前)
+  | array_access                  // 数组访问
+  | path_identifier               // 带点的标识符 (CurCell.nvalue)
+  | dim_member_mapping            // 维度映射 'Dim':'Member'
+  | literal                       // 字面量
+  | identifier                    // 变量名
+}
+
+// 维度成员映射: 'Dim':'Member' 或 'Dim':['A','B']
+// 注意：这比简单的 string_literal 优先级要高，或者是 string 的一种组合
+dim_member_mapping = { string_literal ~ ":" ~ (string_literal | array_literal | identifier) }
+
+// 函数调用: name(arg1, arg2)
+function_call = { identifier ~ "(" ~ argument_list? ~ ")" }
+argument_list = { expression ~ ("," ~ expression)* }
+
+// 数组访问: arr[index]
+array_access = { identifier ~ "[" ~ expression ~ "]" }
+
+// 数组/集合字面量: ['A', 'B'] or {'A', 'B'}
+array_literal = { ("[" ~ expression ~ ("," ~ expression)* ~ "]") | ("{" ~ expression ~ ("," ~ expression)* ~ "}") }
+
+// 带点的标识符 (用于对象属性访问，如 CurCell.nvalue)
+path_identifier = { identifier ~ ("." ~ identifier)+ }
+
+// ==========================================
+// 6. 运算符与基础类型
+// ==========================================
+
+op_or      = { "||" | "%" }
+op_and     = { "&&" | "&" }
+op_not     = { "~" }
+
+// 比较运算符 (文本 @ 开头，数值无前缀)
+op_compare = {
+    text_neq | text_lte | text_gte | text_lt | text_gt | text_eq |
+    neq | lte | gte | lt | gt | eq
+}
+
+// 具体的比较符
+eq = { "=" }      neq = { "<>" }
+lt = { "<" }      gt = { ">" }
+lte = { "<=" }    gte = { ">=" }
+
+text_eq = { "@=" }   text_neq = { "@<>" }
+text_lt = { "@<" }   text_gt = { "@>" }
+text_lte = { "@<=" } text_gte = { "@>=" }
+
+op_add_sub = { "+" | "-" | "|" } // | 用于字符串拼接
+op_mul_div = { "*" | "/" | "\\" } // \ 是整除/零显示除法
+op_power   = { "^" }
+op_minus   = { "-" }
+
+// ==========================================
+// 7. 标识符与字面量
+// ==========================================
+// 1. 定义保留字列表 (这些词不能作为变量名)
+keywords = {
+    K_IF | K_ELSEIF | K_ELSE | K_END | K_WHILE | K_BREAK | K_CONTINUE |
+    K_RETURN | K_FUNCTION | K_CELLVIEW | K_IMPORT | K_AS | TYPE
+}
+identifier = @{
+    !( keywords ~ !(ASCII_ALPHANUMERIC | "_") ) ~
+    !digit ~ (ASCII_ALPHANUMERIC | "_")+
+}
+
+digit      = _{ '0'..'9' }
+
+// 字符串: 支持单引号和双引号
+string_literal = ${ "'" ~ inner_str_single ~ "'" | "\"" ~ inner_str_double ~ "\"" }
+inner_str_single = @{ (!"'" ~ ANY)* }
+inner_str_double = @{ (!"\"" ~ ANY)* }
+
+// 数字
+number_literal = @{ digit+ ~ ("." ~ digit+)? }
+
+// 组合字面量
+literal = { number_literal | string_literal }
